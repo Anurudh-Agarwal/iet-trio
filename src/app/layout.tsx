@@ -3,7 +3,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Speakspace | English speaking practice",
-  description: "Record, replay, and keep your English speaking practice in one place.",
+  description:
+    "Practice speaking English, listen back to your recordings, and keep them in one shared demo library.",
 };
 
 export default function RootLayout({

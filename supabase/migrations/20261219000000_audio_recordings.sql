@@ -16,7 +16,10 @@ alter table public.audio_recordings enable row level security;
 do $$
 begin
   if exists (
-    select 1 from storage.buckets where id = 'iet-trio-english-audio' and public
+    select 1
+    from storage.buckets
+    where id = 'iet-trio-english-audio'
+      and public
   ) then
     raise exception 'The iet-trio-english-audio bucket already exists and is public.';
   end if;
@@ -27,7 +30,16 @@ begin
     'iet-trio-english-audio',
     false,
     52428800,
-    array['audio/webm', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/flac']
+    array[
+      'audio/webm',
+      'audio/ogg',
+      'audio/wav',
+      'audio/x-wav',
+      'audio/mpeg',
+      'audio/mp4',
+      'audio/aac',
+      'audio/flac'
+    ]
   )
   on conflict (id) do nothing;
 end

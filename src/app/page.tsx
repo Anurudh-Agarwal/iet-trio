@@ -8,11 +8,11 @@ import {
   Headphones,
   LoaderCircle,
   Mic,
-  Play,
-  RotateCcw,
+  RefreshCw,
   Square,
   Trash2,
   UploadCloud,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -44,13 +44,15 @@ function formatBytes(bytes: number) {
 }
 
 function formatDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Date unavailable";
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(new Date(value));
+  }).format(date);
 }
 
-function errorMessage(payload: unknown, fallback: string) {
+function getErrorMessage(payload: unknown, fallback: string) {
   if (typeof payload === "object" && payload !== null && "error" in payload) {
     const message = (payload as { error?: unknown }).error;
     if (typeof message === "string") return message;
@@ -58,19 +60,21 @@ function errorMessage(payload: unknown, fallback: string) {
   return fallback;
 }
 
-async function fetchSavedRecordings(signal: AbortSignal) {
-  const response = await fetch("/api/recordings", { signal });
-  const payload = await response.json();
-  if (!response.ok) throw new Error(errorMessage(payload, "Could not load recordings."));
-  return payload.recordings as AudioRecording[];
+function parseResponse<T>(request: XMLHttpRequest, fallback: string): T {
+  try {
+    const payload: unknown = JSON.parse(request.responseText);
+    if (request.status < 200 || request.status >= 300) {
+      throw new Error(getErrorMessage(payload, fallback));
+    }
+    return payload as T;
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error(fallback);
+    throw error;
+  }
 }
 
 export default function Home() {
   const [recordings, setRecordings] = useState<AudioRecording[]>([]);
-  const [playbackUrls, setPlaybackUrls] = useState<Record<string, string>>({});
-  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
-  const [playbackError, setPlaybackError] = useState("");
-  const playbackUrlsRef = useRef<Record<string, string>>({});
   const [draft, setDraft] = useState<DraftRecording | null>(null);
   const [recording, setRecording] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -88,26 +92,39 @@ export default function Home() {
   const startedAtRef = useRef("");
   const startedAtMsRef = useRef(0);
 
-  const loadRecordings = useCallback(async (signal?: AbortSignal) => {
+  const fetchRecordings = useCallback(async (signal?: AbortSignal) => {
+    const response = await fetch("/api/recordings", { signal });
+    const payload: unknown = await response.json();
+    if (!response.ok) {
+      throw new Error(getErrorMessage(payload, "Could not load recordings."));
+    }
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      !("recordings" in payload) ||
+      !Array.isArray(payload.recordings)
+    ) {
+      throw new Error("The recordings response was not valid.");
+    }
+    return payload.recordings as AudioRecording[];
+  }, []);
+
+  const loadRecordings = useCallback(async () => {
+    setLoadingRecordings(true);
     try {
-      const response = await fetch("/api/recordings", { signal });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(errorMessage(payload, "Could not load recordings."));
-      setRecordings(payload.recordings as AudioRecording[]);
+      setRecordings(await fetchRecordings());
       setError("");
     } catch (caught) {
-      if (caught instanceof DOMException && caught.name === "AbortError") return;
       setError(caught instanceof Error ? caught.message : "Could not load recordings.");
     } finally {
       setLoadingRecordings(false);
     }
-  }, []);
+  }, [fetchRecordings]);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchSavedRecordings(controller.signal).then(
+    void fetchRecordings(controller.signal).then(
       (savedRecordings) => {
-        if (controller.signal.aborted) return;
         setRecordings(savedRecordings);
         setError("");
       },
@@ -119,7 +136,7 @@ export default function Home() {
       if (!controller.signal.aborted) setLoadingRecordings(false);
     });
     return () => controller.abort();
-  }, []);
+  }, [fetchRecordings]);
 
   useEffect(() => {
     if (!recording) return;
@@ -131,15 +148,12 @@ export default function Home() {
 
   useEffect(() => {
     return () => {
+      if (recorderRef.current) {
+        recorderRef.current.onstop = null;
+        if (recorderRef.current.state !== "inactive") recorderRef.current.stop();
+      }
       streamRef.current?.getTracks().forEach((track) => track.stop());
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    const playbackUrls = playbackUrlsRef.current;
-    return () => {
-      Object.values(playbackUrls).forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
 
@@ -157,27 +171,45 @@ export default function Home() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+
+      const supportedTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+      ];
+      const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType } : undefined,
+      );
       recorderRef.current = recorder;
       startedAtRef.current = new Date().toISOString();
       startedAtMsRef.current = Date.now();
 
-      recorder.addEventListener("dataavailable", (event) => {
+      recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunksRef.current.push(event.data);
-      });
-      recorder.addEventListener("stop", () => {
+      };
+      recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, {
           type: recorder.mimeType || "audio/webm",
         });
-        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-        const previewUrl = URL.createObjectURL(blob);
-        previewUrlRef.current = previewUrl;
-        setDraft({ blob, recordedAt: startedAtRef.current, previewUrl });
+        const recordedAt = startedAtRef.current;
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         recorderRef.current = null;
         setRecording(false);
-      }, { once: true });
+
+        if (!blob.size) {
+          setError("No audio was captured. Check your microphone and try again.");
+          return;
+        }
+
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+        const previewUrl = URL.createObjectURL(blob);
+        previewUrlRef.current = previewUrl;
+        setDraft({ blob, recordedAt, previewUrl });
+      };
 
       recorder.start(250);
       setSeconds(0);
@@ -185,7 +217,10 @@ export default function Home() {
     } catch (caught) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
-      if (caught instanceof DOMException && (caught.name === "NotAllowedError" || caught.name === "SecurityError")) {
+      if (
+        caught instanceof DOMException &&
+        (caught.name === "NotAllowedError" || caught.name === "SecurityError")
+      ) {
         setError("Microphone access was blocked. Allow microphone access in your browser settings, then try again.");
       } else {
         setError(caught instanceof Error ? caught.message : "Could not start microphone recording.");
@@ -199,6 +234,12 @@ export default function Home() {
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
   };
 
+  const discardDraft = () => {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = null;
+    setDraft(null);
+  };
+
   const uploadDraft = async () => {
     if (!draft) return;
     setUploading(true);
@@ -207,323 +248,266 @@ export default function Home() {
     setNotice("");
 
     try {
-      const recording = await new Promise<AudioRecording>((resolve, reject) => {
-        const formData = new FormData();
-        formData.append("file", draft.blob, `practice-${Date.now()}.webm`);
-        formData.append("recordedAt", draft.recordedAt);
+      const saved = await new Promise<AudioRecording>((resolve, reject) => {
+        const body = new FormData();
+        body.append("file", draft.blob, "speaking-practice");
+        body.append("recordedAt", draft.recordedAt);
+
         const request = new XMLHttpRequest();
         request.open("POST", "/api/recordings");
+        request.timeout = 120_000;
         request.upload.addEventListener("progress", (event) => {
           if (event.lengthComputable) {
             setUploadProgress(Math.round((event.loaded / event.total) * 100));
           }
         });
         request.addEventListener("load", () => {
-          let payload: unknown;
           try {
-            payload = JSON.parse(request.responseText);
-          } catch {
-            reject(new Error("The server returned an invalid response."));
-            return;
+            const payload = parseResponse<{ recording: AudioRecording }>(
+              request,
+              "Could not upload this recording.",
+            );
+            resolve(payload.recording);
+          } catch (caught) {
+            reject(caught);
           }
-          if (request.status < 200 || request.status >= 300) {
-            reject(new Error(errorMessage(payload, "Could not upload the recording.")));
-            return;
-          }
-          resolve((payload as { recording: AudioRecording }).recording);
         });
-        request.addEventListener("error", () => reject(new Error("Network error while uploading the recording.")));
-        request.addEventListener("abort", () => reject(new Error("Recording upload was cancelled.")));
-        request.send(formData);
+        request.addEventListener("error", () => {
+          reject(new Error("Network error while uploading the recording."));
+        });
+        request.addEventListener("timeout", () => {
+          reject(new Error("The upload took too long. Please try again."));
+        });
+        request.addEventListener("abort", () => {
+          reject(new Error("The upload was cancelled."));
+        });
+        request.send(body);
       });
 
-      setRecordings((current) => [recording, ...current]);
-      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = null;
-      setDraft(null);
-      setNotice("Your recording is saved and ready to replay.");
+      discardDraft();
+      setNotice(`Recording saved (${formatBytes(saved.file_size)}).`);
+      setLoadingRecordings(true);
+      await loadRecordings();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not upload the recording.");
+      setError(caught instanceof Error ? caught.message : "Could not upload recording.");
     } finally {
       setUploading(false);
-      setUploadProgress(0);
     }
   };
 
-  const deleteRecording = async (item: AudioRecording) => {
-    if (!window.confirm("Delete this shared demo recording? This cannot be undone.")) return;
-    setDeletingId(item.id);
+  const deleteRecording = async (id: string) => {
+    if (!window.confirm("Delete this recording for everyone in the shared demo?")) return;
+    setDeletingId(id);
     setError("");
     setNotice("");
 
     try {
-      const response = await fetch(`/api/recordings/${item.id}`, { method: "DELETE" });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(errorMessage(payload, "Could not delete the recording."));
-      setRecordings((current) => current.filter((recording) => recording.id !== item.id));
-      const playbackUrl = playbackUrlsRef.current[item.id];
-      if (playbackUrl) {
-        URL.revokeObjectURL(playbackUrl);
-        delete playbackUrlsRef.current[item.id];
-        setPlaybackUrls((current) => {
-          const next = { ...current };
-          delete next[item.id];
-          return next;
-        });
+      const response = await fetch(`/api/recordings/${id}`, { method: "DELETE" });
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        throw new Error(getErrorMessage(payload, "Could not delete this recording."));
       }
+      setRecordings((current) => current.filter((item) => item.id !== id));
       setNotice("Recording deleted.");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not delete the recording.");
+      setError(caught instanceof Error ? caught.message : "Could not delete recording.");
     } finally {
       setDeletingId(null);
     }
   };
 
-  const retryLoadingRecordings = () => {
-    setError("");
-    setLoadingRecordings(true);
-    void loadRecordings();
-  };
-
-  const loadPlayback = async (item: AudioRecording) => {
-    if (loadingAudioId) return;
-    setLoadingAudioId(item.id);
-    setPlaybackError("");
-
-    try {
-      const response = await fetch(item.file_url);
-      if (!response.ok) {
-        const payload = await response.json();
-        throw new Error(errorMessage(payload, "Could not load the audio file."));
-      }
-
-      const url = URL.createObjectURL(await response.blob());
-      playbackUrlsRef.current[item.id] = url;
-      setPlaybackUrls((current) => ({ ...current, [item.id]: url }));
-    } catch (caught) {
-      setPlaybackError(
-        caught instanceof Error ? caught.message : "Could not load the audio file.",
-      );
-    } finally {
-      setLoadingAudioId(null);
-    }
-  };
-
-  const visibleRecordings = recordings;
-  const libraryLoading = loadingRecordings;
-
   return (
-    <main className="min-h-screen px-4 pb-16 pt-5 sm:px-8 sm:pt-8">
-      <div className="mx-auto max-w-6xl">
-        <header className="mb-12 flex items-center justify-between">
-          <Link className="flex items-center gap-3" href="/" aria-label="Speakspace home">
-            <span className="flex size-11 items-center justify-center rounded-2xl bg-[#635bff] text-white shadow-lg shadow-indigo-200">
-              <AudioLines size={22} />
-            </span>
-            <span className="text-lg font-bold tracking-tight">speakspace</span>
-          </Link>
-        </header>
+    <main className="page-shell">
+      <header className="topbar">
+        <Link className="brand" href="/" aria-label="Speakspace home">
+          <span className="brand-mark"><AudioLines size={21} strokeWidth={2.2} /></span>
+          <span>Speakspace</span>
+        </Link>
+        <span className="demo-pill"><span /> Open demo</span>
+      </header>
 
-        <section className="mb-10 grid items-center gap-8 lg:grid-cols-[1fr_auto]">
-          <div>
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/70 px-3 py-1.5 text-xs font-semibold text-indigo-700 shadow-sm">
-              <span className="size-2 rounded-full bg-emerald-500" />
-              A little practice goes a long way
+      <section className="hero">
+        <div className="hero-copy">
+          <p className="eyebrow">YOUR ENGLISH, OUT LOUD</p>
+          <h1>Find your voice.<br /><span>One recording at a time.</span></h1>
+          <p className="hero-description">
+            Practice speaking, listen back, and notice how far you have come.
+            No account needed - just press record.
+          </p>
+        </div>
+        <div className="hero-art" aria-hidden="true">
+          <div className="art-glow" />
+          <div className="art-card art-card-back"><span /><span /><span /><span /><span /></div>
+          <div className="art-card art-card-front">
+            <div className="art-card-top"><span className="live-dot" /> LIVE PRACTICE</div>
+            <div className="waveform">
+              {[18, 30, 45, 25, 55, 37, 64, 42, 72, 35, 57, 27, 47, 68, 32, 54, 22, 43, 62, 30, 48, 20].map((height, index) => (
+                <i key={index} style={{ height: `${height}px` }} />
+              ))}
             </div>
-            <h1 className="max-w-3xl text-4xl font-semibold leading-tight tracking-[-0.045em] text-[#171a2c] sm:text-5xl lg:text-6xl">
-              Find your voice.
-              <span className="block text-[#7771e8]">One recording at a time.</span>
-            </h1>
-            <p className="mt-5 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">
-              Practice speaking English, listen back, and notice how far you&apos;ve come.
-            </p>
+            <div className="art-card-bottom"><span>00:18</span><span>Speak freely</span></div>
           </div>
-          <div className="hidden items-center justify-center lg:flex">
-            <div className="flex size-44 items-center justify-center rounded-full border border-white/80 bg-white/60 shadow-xl shadow-indigo-100/70">
-              <div className="flex size-32 items-center justify-center rounded-full bg-gradient-to-br from-indigo-100 to-violet-200 text-[#645bdb]">
-                <AudioLines size={54} strokeWidth={1.4} />
-              </div>
+          <div className="art-orbit orbit-one" />
+          <div className="art-orbit orbit-two" />
+        </div>
+      </section>
+
+      {error && (
+        <div className="message message-error" role="alert">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+          <button type="button" aria-label="Dismiss error" onClick={() => setError("")}><X size={17} /></button>
+        </div>
+      )}
+      {notice && (
+        <div className="message message-success" role="status">
+          <Check size={18} />
+          <span>{notice}</span>
+          <button type="button" aria-label="Dismiss message" onClick={() => setNotice("")}><X size={17} /></button>
+        </div>
+      )}
+
+      <section className="practice-grid" aria-label="Audio practice recorder">
+        <div className="recorder-card">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">PRACTICE SPACE</p>
+              <h2>Make a recording</h2>
             </div>
+            <span className={`recording-status${recording ? " is-recording" : ""}`}>
+              <span /> {recording ? "Recording" : starting ? "Starting" : "Ready"}
+            </span>
+          </div>
+
+          <div className={`record-button-wrap${recording ? " is-recording" : ""}`}>
+            <div className="record-ring" />
+            <button
+              className={`record-button${recording ? " stop-button" : ""}`}
+              type="button"
+              onClick={recording ? stopRecording : startRecording}
+              disabled={starting || uploading}
+              aria-label={recording ? "Stop recording" : "Start recording"}
+            >
+              {starting ? (
+                <LoaderCircle className="spin" size={27} />
+              ) : recording ? (
+                <Square size={23} fill="currentColor" />
+              ) : (
+                <Mic size={27} />
+              )}
+            </button>
+          </div>
+          <p className="record-timer" aria-live="polite">{formatDuration(seconds)}</p>
+          <p className="record-hint">
+            {recording ? "Tap the button when you are finished" : "Tap the microphone to begin"}
+          </p>
+
+          <div className="recorder-footer">
+            <span><Mic size={15} /> Microphone access is only used while recording</span>
+            <span><Clock3 size={15} /> Up to 50 MB per recording</span>
+          </div>
+        </div>
+
+        <aside className="guide-card">
+          <div className="guide-icon"><Headphones size={22} /></div>
+          <p className="eyebrow">A GENTLE REMINDER</p>
+          <h2>There is no perfect way to speak.</h2>
+          <p>
+            Choose a topic you enjoy, take a breath, and let the words come.
+            You can listen before deciding to save.
+          </p>
+          <div className="topic-prompt">
+            <span className="prompt-sparkle">✳</span>
+            <span>Try this: <strong>Tell me about a place you love.</strong></span>
+          </div>
+        </aside>
+      </section>
+
+      {draft && (
+        <section className="draft-card" aria-label="Recording preview">
+          <div className="draft-heading">
+            <div className="draft-title">
+              <span className="draft-icon"><AudioLines size={19} /></span>
+              <div><h2>Your practice take</h2><p>Listen before you save</p></div>
+            </div>
+            <button className="icon-button" type="button" onClick={discardDraft} disabled={uploading} aria-label="Discard recording">
+              <X size={18} />
+            </button>
+          </div>
+          <audio className="audio-player" controls preload="metadata" src={draft.previewUrl}>
+            Your browser does not support audio playback.
+          </audio>
+          {uploading && (
+            <div className="upload-progress" aria-live="polite">
+              <div className="progress-label"><span>Saving to the demo library</span><span>{uploadProgress}%</span></div>
+              <div className="progress-track"><span style={{ width: `${uploadProgress}%` }} /></div>
+            </div>
+          )}
+          <div className="draft-actions">
+            <button className="button button-secondary" type="button" onClick={discardDraft} disabled={uploading}>
+              Retake
+            </button>
+            <button className="button button-primary" type="button" onClick={uploadDraft} disabled={uploading}>
+              {uploading ? <><LoaderCircle className="spin" size={17} /> Saving...</> : <><UploadCloud size={17} /> Save recording</>}
+            </button>
           </div>
         </section>
+      )}
 
-        <div className="grid items-start gap-6 lg:grid-cols-[0.88fr_1.12fr]">
-            <section className="overflow-hidden rounded-[28px] border border-white bg-white/85 p-6 shadow-[0_20px_65px_-36px_rgba(57,61,110,.3)] sm:p-8">
-              <div className="mb-7 flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-indigo-600">Your studio</p>
-                  <h2 className="mt-2 text-2xl font-semibold tracking-tight">Start speaking</h2>
-                  <p className="mt-2 text-sm leading-6 text-slate-500">Take a breath, pick a topic, and let your words flow.</p>
-                </div>
-                <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                  <Mic size={20} />
-                </span>
-              </div>
-
-              <div className="rounded-3xl bg-[#f7f7ff] px-5 py-8 text-center sm:px-8">
-                <div className={`mx-auto mb-4 flex size-20 items-center justify-center rounded-full ${recording ? "animate-pulse bg-rose-100 text-rose-600" : "bg-white text-indigo-600 shadow-sm"}`}>
-                  <Mic size={30} />
-                </div>
-                <p className="font-mono text-3xl font-semibold tabular-nums tracking-tight">
-                  {formatDuration(seconds)}
-                </p>
-                <p className="mt-2 text-sm text-slate-500">
-                  {recording ? "Recording in progress…" : starting ? "Requesting microphone…" : "Your next practice starts here"}
-                </p>
-                <div className="mt-7 flex justify-center">
-                  {recording ? (
-                    <button
-                      onClick={stopRecording}
-                      className="inline-flex items-center gap-2 rounded-full bg-rose-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-rose-200 transition hover:bg-rose-700"
-                    >
-                      <Square size={15} fill="currentColor" /> Stop recording
-                    </button>
-                  ) : (
-                    <button
-                      onClick={startRecording}
-                      disabled={starting || uploading}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#635bff] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-200 transition hover:bg-[#5149e4] disabled:cursor-wait disabled:opacity-60"
-                    >
-                      {starting ? <LoaderCircle className="animate-spin" size={17} /> : <Mic size={17} />}
-                      {starting ? "Connecting…" : draft ? "Record again" : "Start recording"}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {draft && !recording && (
-                <div className="mt-5 rounded-2xl border border-indigo-100 bg-white p-4">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-sm font-semibold">
-                      <Headphones className="text-indigo-600" size={17} />
-                      Preview your take
-                    </div>
-                    <span className="text-xs text-slate-500">{formatBytes(draft.blob.size)}</span>
-                  </div>
-                  <audio className="w-full" controls src={draft.previewUrl} />
-                  <button
-                    onClick={() => void uploadDraft()}
-                    disabled={uploading}
-                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#181a2a] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#33364a] disabled:cursor-wait disabled:opacity-70"
-                  >
-                    {uploading ? <LoaderCircle className="animate-spin" size={17} /> : <UploadCloud size={17} />}
-                    {uploading ? `Uploading ${uploadProgress}%` : "Save recording"}
-                  </button>
-                  {uploading && (
-                    <div
-                      className="mt-3 h-1.5 overflow-hidden rounded-full bg-indigo-50"
-                      role="progressbar"
-                      aria-label="Upload progress"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={uploadProgress}
-                    >
-                      <div className="h-full rounded-full bg-indigo-500 transition-[width]" style={{ width: `${uploadProgress}%` }} />
-                    </div>
-                  )}
-                </div>
-              )}
-
-            </section>
-
-            <section className="rounded-[28px] border border-white bg-white/85 p-6 shadow-[0_20px_65px_-36px_rgba(57,61,110,.3)] sm:p-8">
-              <div className="mb-6 flex items-end justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-indigo-600">Your library</p>
-                  <h2 className="mt-2 text-2xl font-semibold tracking-tight">Past recordings</h2>
-                </div>
-                <span className="rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
-                  {visibleRecordings.length} {visibleRecordings.length === 1 ? "take" : "takes"}
-                </span>
-              </div>
-
-              {error && (
-                <div role="alert" className="mb-5 flex items-start gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-800">
-                  <AlertCircle className="mt-0.5 shrink-0" size={17} />
-                  <div className="flex-1">{error}</div>
-                  <button onClick={retryLoadingRecordings} className="inline-flex items-center gap-1 font-semibold hover:underline">
-                    <RotateCcw size={14} /> Retry
-                  </button>
-                </div>
-              )}
-              {notice && (
-                <div role="status" className="mb-5 flex items-center gap-2 rounded-2xl bg-emerald-50 p-4 text-sm text-emerald-800">
-                  <Check size={17} /> {notice}
-                </div>
-              )}
-              {playbackError && (
-                <div role="alert" className="mb-5 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-800">
-                  {playbackError}
-                </div>
-              )}
-
-              {libraryLoading ? (
-                <div className="flex min-h-48 items-center justify-center gap-3 text-sm text-slate-500">
-                  <LoaderCircle className="animate-spin text-indigo-600" size={19} />
-                  Loading your recordings…
-                </div>
-              ) : visibleRecordings.length === 0 ? (
-                <div className="flex min-h-56 flex-col items-center justify-center rounded-3xl border border-dashed border-indigo-100 bg-[#fafaff] px-6 text-center">
-                  <span className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-white text-indigo-500 shadow-sm">
-                    <AudioLines size={25} />
-                  </span>
-                  <h3 className="font-semibold">Your library is ready</h3>
-                  <p className="mt-2 max-w-xs text-sm leading-6 text-slate-500">
-                    Your saved practice sessions will show up here. Make your first recording whenever you&apos;re ready.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {visibleRecordings.map((item, index) => (
-                    <article key={item.id} className="rounded-2xl border border-slate-100 bg-white p-4 transition hover:border-indigo-100 hover:shadow-sm sm:p-5">
-                      <div className="mb-3 flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                            <Play size={16} fill="currentColor" />
-                          </span>
-                          <div className="min-w-0">
-                            <h3 className="truncate text-sm font-semibold">Speaking practice {visibleRecordings.length - index}</h3>
-                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-                              <span className="inline-flex items-center gap-1"><Clock3 size={12} />{formatDate(item.recorded_at)}</span>
-                              <span>{formatBytes(item.file_size)}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => void deleteRecording(item)}
-                          disabled={deletingId === item.id}
-                          aria-label="Delete recording"
-                          title="Delete recording"
-                          className="flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
-                        >
-                          {deletingId === item.id ? <LoaderCircle className="animate-spin" size={16} /> : <Trash2 size={16} />}
-                        </button>
-                      </div>
-                      {playbackUrls[item.id] ? (
-                        <audio className="h-10 w-full" controls preload="none" src={playbackUrls[item.id]}>
-                          Your browser does not support audio playback.
-                        </audio>
-                      ) : (
-                        <button
-                          onClick={() => void loadPlayback(item)}
-                          disabled={loadingAudioId !== null}
-                          className="inline-flex items-center gap-2 rounded-xl bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-wait disabled:opacity-60"
-                        >
-                          {loadingAudioId === item.id ? (
-                            <LoaderCircle className="animate-spin" size={16} />
-                          ) : (
-                            <Play size={16} fill="currentColor" />
-                          )}
-                          {loadingAudioId === item.id ? "Preparing playback…" : "Load recording"}
-                        </button>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
+      <section className="library-section">
+        <div className="library-heading">
+          <div>
+            <p className="eyebrow">YOUR PRACTICE LIBRARY</p>
+            <h2>Saved recordings <span className="recording-count">{recordings.length}</span></h2>
           </div>
-      </div>
+          <button className="refresh-button" type="button" onClick={() => {
+            setLoadingRecordings(true);
+            void loadRecordings();
+          }} disabled={loadingRecordings}>
+            <RefreshCw size={15} className={loadingRecordings ? "spin" : ""} />
+            Refresh
+          </button>
+        </div>
+
+        {loadingRecordings && recordings.length === 0 ? (
+          <div className="empty-state"><LoaderCircle className="spin" size={23} /><p>Loading your practice library...</p></div>
+        ) : recordings.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon"><AudioLines size={22} /></div>
+            <h3>Your first take starts here</h3>
+            <p>Once you save a recording, it will be waiting for you here.</p>
+          </div>
+        ) : (
+          <div className="recording-list">
+            {recordings.map((item, index) => (
+              <article className="recording-item" key={item.id}>
+                <div className="recording-number">{String(index + 1).padStart(2, "0")}</div>
+                <div className="recording-info">
+                  <h3>Speaking practice {formatDate(item.recorded_at)}</h3>
+                  <p>{formatBytes(item.file_size)} <span /> Audio recording</p>
+                  <audio className="audio-player" controls preload="none" src={item.file_url}>
+                    Your browser does not support audio playback.
+                  </audio>
+                </div>
+                <button
+                  className="icon-button delete-button"
+                  type="button"
+                  onClick={() => void deleteRecording(item.id)}
+                  disabled={deletingId === item.id}
+                  aria-label={`Delete recording from ${formatDate(item.recorded_at)}`}
+                >
+                  {deletingId === item.id ? <LoaderCircle className="spin" size={18} /> : <Trash2 size={18} />}
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <footer className="page-footer">
+        <div className="footer-note"><AudioLines size={17} /><span>A little practice, a lot of progress.</span></div>
+        <p>Shared demo - anyone can listen to or delete saved recordings. Please do not upload private audio.</p>
+      </footer>
     </main>
   );
 }

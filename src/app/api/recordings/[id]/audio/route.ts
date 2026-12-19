@@ -1,42 +1,54 @@
 import { NextResponse } from "next/server";
-import { isUuid, RECORDINGS_BUCKET } from "@/lib/recordings";
-import { createAdminSupabaseClient } from "@/lib/supabase";
+import {
+  apiError,
+  DEMO_USER_ID,
+  isUuid,
+  RECORDINGS_BUCKET,
+  SIGNED_URL_SECONDS,
+} from "@/lib/recordings";
+import { createAdminSupabaseClient } from "@/lib/supabase-admin";
 
-const DEMO_USER_ID = "demo";
+export const dynamic = "force-dynamic";
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  if (!isUuid(id)) {
-    return NextResponse.json({ error: "Recording not found." }, { status: 404 });
+  if (!isUuid(id)) return apiError("Recording not found.", 404);
+
+  try {
+    const supabase = createAdminSupabaseClient();
+    const { data: recording, error: findError } = await supabase
+      .from("audio_recordings")
+      .select("storage_path")
+      .eq("id", id)
+      .eq("user_id", DEMO_USER_ID)
+      .maybeSingle();
+
+    if (findError) {
+      console.error("Could not find audio for playback:", findError.message);
+      return apiError("Could not load this recording.", 502);
+    }
+    if (!recording) return apiError("Recording not found.", 404);
+
+    const { data, error } = await supabase.storage
+      .from(RECORDINGS_BUCKET)
+      .createSignedUrl(recording.storage_path, SIGNED_URL_SECONDS);
+
+    if (error) {
+      console.error("Could not create recording playback link:", error.message);
+      return apiError("Supabase could not prepare this recording for playback.", 502);
+    }
+
+    const response = NextResponse.redirect(data.signedUrl);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  } catch (error) {
+    console.error("Could not load audio for playback:", error);
+    return apiError(
+      error instanceof Error ? error.message : "Could not load recording.",
+      500,
+    );
   }
-
-  const supabase = createAdminSupabaseClient();
-  const { data: recording, error: lookupError } = await supabase
-    .from("audio_recordings")
-    .select("storage_path")
-    .eq("id", id)
-    .eq("user_id", DEMO_USER_ID)
-    .maybeSingle();
-
-  if (lookupError) {
-    console.error("Could not look up audio recording for playback:", lookupError.message);
-    return NextResponse.json({ error: "Could not play the recording." }, { status: 500 });
-  }
-  if (!recording) {
-    return NextResponse.json({ error: "Recording not found." }, { status: 404 });
-  }
-
-  const { data: signedUrl, error: signedUrlError } = await supabase.storage
-    .from(RECORDINGS_BUCKET)
-    .createSignedUrl(recording.storage_path, 60);
-
-  if (signedUrlError) {
-    console.error("Could not create an audio playback URL:", signedUrlError.message);
-    return NextResponse.json({ error: "Could not load the audio file." }, { status: 502 });
-  }
-
-  return NextResponse.redirect(signedUrl.signedUrl);
 }
