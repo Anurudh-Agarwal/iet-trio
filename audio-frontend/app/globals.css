@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --background: #f5f7fb;
+  --foreground: #15192c;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 82% 2%, rgb(220 213 255 / 62%), transparent 30rem),
+    radial-gradient(ellipse at 7% 26%, rgb(211 234 255 / 72%), transparent 28rem),
+    var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #8780ff;
+  outline-offset: 3px;
+}
+
+::selection {
+  background: #dcd8ff;
+}

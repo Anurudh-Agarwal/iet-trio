@@ -3,10 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev audio-frontend",
+    "dev:legacy": "next dev",
+    "dev:audio": "next dev audio-frontend",
     "build": "next build",
+    "build:audio": "next build audio-frontend",
     "start": "next start",
-    "lint": "eslint"
+    "start:audio": "next start audio-frontend",
+    "lint": "eslint",
+    "lint:audio": "eslint --config audio-frontend/eslint.config.mjs audio-frontend/app audio-frontend/lib"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.3.2",
