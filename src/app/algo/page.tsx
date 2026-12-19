@@ -1,6 +1,6 @@
 "use client";
 
-import { useUser } from "@clerk/nextjs";
+import { ClerkProvider, useUser } from "@clerk/nextjs";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -185,16 +185,7 @@ const SCORES = [
 ];
 
 export default function AlgoPage() {
-  const { user, isLoaded } = useUser();
-  const isAdmin = user?.publicMetadata?.role === "admin";
-
   const [copied, setCopied] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorOpen, setErrorOpen] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-  const [results, setResults] = useState<
-  { student_1: string; student_2: string; student_3: string }[] | null
->(null);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(CODE).then(() => {
@@ -203,32 +194,8 @@ export default function AlgoPage() {
     });
   };
 
-  const runAlgorithm = async () => {
-  try {
-    setIsLoading(true);
-    setResults(null);
-    const res = await fetch("/api/run-algorithm", { method: "POST" });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error);
-    const triplets = Array.isArray(json.triplets) ? json.triplets : [];  // ← only this line changed
-    setResults(triplets);
-  } catch (err) {
-    setErrorMessage((err as Error).message);
-    setErrorOpen(true);
-  } finally {
-    setIsLoading(false);
-  }
-};
-
   return (
-    <>
-      <ErrorDialog
-        open={errorOpen}
-        onOpenChange={setErrorOpen}
-        description={errorMessage}
-      />
-
-      <div className="max-w-2xl mx-auto px-6 py-12 space-y-8">
+    <div className="max-w-2xl mx-auto px-6 py-12 space-y-8">
         {/* Header */}
         <div>
           <h1 className="text-2xl font-semibold">Triplet matching algorithm</h1>
@@ -304,46 +271,82 @@ export default function AlgoPage() {
           </div>
         </div>
 
-        {/* Admin section */}
-        {isLoaded && isAdmin && (
-          <>
-            <hr className="border-border" />
-            <div className="space-y-4">
-              <h2 className="text-lg font-semibold">Run algorithm</h2>
-              <Button
-                onClick={runAlgorithm}
-                disabled={isLoading}
-                className="w-full max-w-xs"
-              >
-                {isLoading ? <Spinner /> : "Run Algorithm"}
-              </Button>
+        {process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && (
+          <ClerkProvider publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}>
+            <AdminSection />
+          </ClerkProvider>
+        )}
+    </div>
+  );
+}
 
-              {results && (
-                <div className="space-y-2">
-                  <p className="text-sm text-muted-foreground">
-                    {results.length} triplets formed
-                  </p>
-                  <div className="grid gap-2">
-                    {results.map((triplet, i) => (
-                      <div
-                        key={i}
-                        className="border rounded-lg px-4 py-3 flex items-center gap-3 text-sm"
-                      >
-                        <span className="text-muted-foreground font-mono w-6">
-                          {i + 1}.
-                        </span>
-                        <span>{triplet.student_1}</span>
-                        <span className="text-muted-foreground">·</span>
-                        <span>{triplet.student_2}</span>
-                        <span className="text-muted-foreground">·</span>
-                        <span>{triplet.student_3}</span>
-                      </div>
-                    ))}
-                  </div>
+function AdminSection() {
+  const { user, isLoaded } = useUser();
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorOpen, setErrorOpen] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [results, setResults] = useState<
+    { student_1: string; student_2: string; student_3: string }[] | null
+  >(null);
+
+  const runAlgorithm = async () => {
+    try {
+      setIsLoading(true);
+      setResults(null);
+      const response = await fetch("/api/run-algorithm", { method: "POST" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error);
+      setResults(Array.isArray(payload.triplets) ? payload.triplets : []);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not run algorithm.");
+      setErrorOpen(true);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  if (!isLoaded || user?.publicMetadata?.role !== "admin") return null;
+
+  return (
+    <>
+      <ErrorDialog
+        open={errorOpen}
+        onOpenChange={setErrorOpen}
+        description={errorMessage}
+      />
+      <hr className="border-border" />
+      <div className="space-y-4">
+        <h2 className="text-lg font-semibold">Run algorithm</h2>
+        <Button
+          onClick={runAlgorithm}
+          disabled={isLoading}
+          className="w-full max-w-xs"
+        >
+          {isLoading ? <Spinner /> : "Run Algorithm"}
+        </Button>
+        {results && (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              {results.length} triplets formed
+            </p>
+            <div className="grid gap-2">
+              {results.map((triplet, index) => (
+                <div
+                  key={index}
+                  className="border rounded-lg px-4 py-3 flex items-center gap-3 text-sm"
+                >
+                  <span className="text-muted-foreground font-mono w-6">
+                    {index + 1}.
+                  </span>
+                  <span>{triplet.student_1}</span>
+                  <span className="text-muted-foreground">·</span>
+                  <span>{triplet.student_2}</span>
+                  <span className="text-muted-foreground">·</span>
+                  <span>{triplet.student_3}</span>
                 </div>
-              )}
+              ))}
             </div>
-          </>
+          </div>
         )}
       </div>
     </>

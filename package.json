@@ -3,17 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev audio-frontend",
+    "dev": "next dev src",
     "dev:legacy": "next dev",
-    "dev:audio": "next dev audio-frontend",
-    "build": "next build audio-frontend",
+    "dev:audio": "next dev src",
+    "build": "next build src",
     "build:legacy": "next build",
-    "build:audio": "next build audio-frontend",
-    "start": "next start audio-frontend",
+    "build:audio": "next build src",
+    "start": "next start src",
     "start:legacy": "next start",
-    "start:audio": "next start audio-frontend",
+    "start:audio": "next start src",
     "lint": "eslint",
-    "lint:audio": "eslint --config audio-frontend/eslint.config.mjs audio-frontend/app audio-frontend/lib"
+    "lint:audio": "eslint --config src/eslint.config.mjs src/app/page.tsx src/app/api/recordings src/lib/recordings.ts src/lib/supabase.ts src/proxy.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.3.2",
