@@ -6,9 +6,11 @@
     "dev": "next dev audio-frontend",
     "dev:legacy": "next dev",
     "dev:audio": "next dev audio-frontend",
-    "build": "next build",
+    "build": "next build audio-frontend",
+    "build:legacy": "next build",
     "build:audio": "next build audio-frontend",
-    "start": "next start",
+    "start": "next start audio-frontend",
+    "start:legacy": "next start",
     "start:audio": "next start audio-frontend",
     "lint": "eslint",
     "lint:audio": "eslint --config audio-frontend/eslint.config.mjs audio-frontend/app audio-frontend/lib"

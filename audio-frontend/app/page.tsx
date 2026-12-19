@@ -10,15 +10,12 @@ import {
   Mic,
   Play,
   RotateCcw,
-  ShieldCheck,
   Square,
   Trash2,
   UploadCloud,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Session } from "@supabase/supabase-js";
-import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
 type AudioRecording = {
   id: string;
@@ -61,35 +58,15 @@ function errorMessage(payload: unknown, fallback: string) {
   return fallback;
 }
 
-async function ensureAnonymousSession(client: ReturnType<typeof getSupabaseBrowserClient>) {
-  const { data, error } = await client.auth.getSession();
-  if (error) throw error;
-  if (data.session) return data.session;
-
-  const { data: anonymousData, error: anonymousError } =
-    await client.auth.signInAnonymously();
-  if (anonymousError) throw anonymousError;
-  if (!anonymousData.session) throw new Error("Supabase did not return an anonymous session.");
-  return anonymousData.session;
-}
-
-async function fetchSavedRecordings(signal: AbortSignal, accessToken: string) {
-  const response = await fetch("/api/recordings", {
-    signal,
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+async function fetchSavedRecordings(signal: AbortSignal) {
+  const response = await fetch("/api/recordings", { signal });
   const payload = await response.json();
   if (!response.ok) throw new Error(errorMessage(payload, "Could not load recordings."));
   return payload.recordings as AudioRecording[];
 }
 
 export default function Home() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState("");
-  const userId = session?.user.id;
   const [recordings, setRecordings] = useState<AudioRecording[]>([]);
-  const [recordingsOwnerId, setRecordingsOwnerId] = useState<string | null>(null);
   const [playbackUrls, setPlaybackUrls] = useState<Record<string, string>>({});
   const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
   const [playbackError, setPlaybackError] = useState("");
@@ -111,92 +88,38 @@ export default function Home() {
   const startedAtRef = useRef("");
   const startedAtMsRef = useRef(0);
 
-  const loadRecordings = useCallback(async (
-    signal: AbortSignal | undefined,
-    ownerId: string,
-    accessToken: string,
-  ) => {
+  const loadRecordings = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch("/api/recordings", {
-        signal,
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const response = await fetch("/api/recordings", { signal });
       const payload = await response.json();
       if (!response.ok) throw new Error(errorMessage(payload, "Could not load recordings."));
       setRecordings(payload.recordings as AudioRecording[]);
-      setRecordingsOwnerId(ownerId);
       setError("");
     } catch (caught) {
       if (caught instanceof DOMException && caught.name === "AbortError") return;
       setError(caught instanceof Error ? caught.message : "Could not load recordings.");
-      setRecordingsOwnerId(ownerId);
     } finally {
       setLoadingRecordings(false);
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
-    let unsubscribe: (() => void) | undefined;
-
-    void Promise.resolve()
-      .then(() => {
-        const client = getSupabaseBrowserClient();
-        const { data } = client.auth.onAuthStateChange((event, nextSession) => {
-          if (!active) return;
-          setSession(nextSession);
-          if (nextSession) {
-            setAuthError("");
-            setAuthReady(true);
-          } else if (event === "SIGNED_OUT") {
-            setAuthError("This browser's anonymous session ended. Refresh to start a new one.");
-          }
-        });
-        unsubscribe = () => data.subscription.unsubscribe();
-        return ensureAnonymousSession(client);
-      })
-      .then((anonymousSession) => {
-        if (!active) return;
-        setSession(anonymousSession);
-        setAuthReady(true);
-      })
-      .catch((caught: unknown) => {
-        if (!active) return;
-        setAuthError(
-          caught instanceof Error
-            ? caught.message
-            : "Could not start a private anonymous session.",
-        );
-        setAuthReady(true);
-      });
-
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!session?.access_token || !userId) return;
-
     const controller = new AbortController();
-    void fetchSavedRecordings(controller.signal, session.access_token).then(
+    void fetchSavedRecordings(controller.signal).then(
       (savedRecordings) => {
         if (controller.signal.aborted) return;
         setRecordings(savedRecordings);
-        setRecordingsOwnerId(userId);
         setError("");
       },
       (caught: unknown) => {
         if (controller.signal.aborted) return;
         setError(caught instanceof Error ? caught.message : "Could not load recordings.");
-        setRecordingsOwnerId(userId);
       },
     ).finally(() => {
       if (!controller.signal.aborted) setLoadingRecordings(false);
     });
     return () => controller.abort();
-  }, [session?.access_token, userId]);
+  }, []);
 
   useEffect(() => {
     if (!recording) return;
@@ -277,7 +200,7 @@ export default function Home() {
   };
 
   const uploadDraft = async () => {
-    if (!draft || !session) return;
+    if (!draft) return;
     setUploading(true);
     setUploadProgress(0);
     setError("");
@@ -290,7 +213,6 @@ export default function Home() {
         formData.append("recordedAt", draft.recordedAt);
         const request = new XMLHttpRequest();
         request.open("POST", "/api/recordings");
-        request.setRequestHeader("Authorization", `Bearer ${session.access_token}`);
         request.upload.addEventListener("progress", (event) => {
           if (event.lengthComputable) {
             setUploadProgress(Math.round((event.loaded / event.total) * 100));
@@ -329,16 +251,13 @@ export default function Home() {
   };
 
   const deleteRecording = async (item: AudioRecording) => {
-    if (!session || !window.confirm("Delete this recording? This cannot be undone.")) return;
+    if (!window.confirm("Delete this shared demo recording? This cannot be undone.")) return;
     setDeletingId(item.id);
     setError("");
     setNotice("");
 
     try {
-      const response = await fetch(`/api/recordings/${item.id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
+      const response = await fetch(`/api/recordings/${item.id}`, { method: "DELETE" });
       const payload = await response.json();
       if (!response.ok) throw new Error(errorMessage(payload, "Could not delete the recording."));
       setRecordings((current) => current.filter((recording) => recording.id !== item.id));
@@ -361,21 +280,18 @@ export default function Home() {
   };
 
   const retryLoadingRecordings = () => {
-    if (!userId || !session?.access_token) return;
     setError("");
     setLoadingRecordings(true);
-    void loadRecordings(undefined, userId, session.access_token);
+    void loadRecordings();
   };
 
   const loadPlayback = async (item: AudioRecording) => {
-    if (!session?.access_token || loadingAudioId) return;
+    if (loadingAudioId) return;
     setLoadingAudioId(item.id);
     setPlaybackError("");
 
     try {
-      const response = await fetch(item.file_url, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
+      const response = await fetch(item.file_url);
       if (!response.ok) {
         const payload = await response.json();
         throw new Error(errorMessage(payload, "Could not load the audio file."));
@@ -393,9 +309,8 @@ export default function Home() {
     }
   };
 
-  const visibleRecordings = session && recordingsOwnerId === userId ? recordings : [];
-  const libraryLoading =
-    !authReady || !session || loadingRecordings || recordingsOwnerId !== userId;
+  const visibleRecordings = recordings;
+  const libraryLoading = loadingRecordings;
 
   return (
     <main className="min-h-screen px-4 pb-16 pt-5 sm:px-8 sm:pt-8">
@@ -407,11 +322,6 @@ export default function Home() {
             </span>
             <span className="text-lg font-bold tracking-tight">speakspace</span>
           </Link>
-          <div className="flex min-h-10 items-center gap-3">
-            <span className="text-sm text-slate-500">
-              {session ? "Private browser session" : "Setting up your session…"}
-            </span>
-          </div>
         </header>
 
         <section className="mb-10 grid items-center gap-8 lg:grid-cols-[1fr_auto]">
@@ -437,28 +347,7 @@ export default function Home() {
           </div>
         </section>
 
-        {!authReady || (!session && !authError) ? (
-          <section className="mb-10 flex min-h-36 items-center justify-center rounded-3xl border border-white bg-white/80 p-8 text-sm text-slate-500 shadow-[0_20px_65px_-36px_rgba(57,61,110,.3)]">
-            <span className="inline-flex items-center gap-3">
-              <LoaderCircle className="animate-spin text-indigo-600" size={18} />
-              Setting up your private browser session…
-            </span>
-          </section>
-        ) : authError ? (
-          <section role="alert" className="mb-10 rounded-3xl border border-rose-100 bg-white/90 p-8 text-center shadow-[0_20px_65px_-36px_rgba(57,61,110,.3)] sm:p-12">
-            <ShieldCheck className="mx-auto mb-4 text-indigo-600" size={30} />
-            <h2 className="text-xl font-semibold">Could not start your private session</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
-              {authError}
-            </p>
-            <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-500">
-              Check your Supabase configuration and make sure anonymous sign-ins are enabled.
-            </p>
-          </section>
-        ) : null}
-
-        {session && !authError && (
-          <div className="grid items-start gap-6 lg:grid-cols-[0.88fr_1.12fr]">
+        <div className="grid items-start gap-6 lg:grid-cols-[0.88fr_1.12fr]">
             <section className="overflow-hidden rounded-[28px] border border-white bg-white/85 p-6 shadow-[0_20px_65px_-36px_rgba(57,61,110,.3)] sm:p-8">
               <div className="mb-7 flex items-start justify-between gap-4">
                 <div>
@@ -535,10 +424,6 @@ export default function Home() {
                 </div>
               )}
 
-              <div className="mt-5 flex items-start gap-3 rounded-2xl bg-emerald-50/80 p-4 text-xs leading-5 text-emerald-900">
-                <ShieldCheck className="mt-0.5 shrink-0 text-emerald-700" size={16} />
-                <p>Your recordings are private to this browser session. Clearing this browser&apos;s site data will remove access to them.</p>
-              </div>
             </section>
 
             <section className="rounded-[28px] border border-white bg-white/85 p-6 shadow-[0_20px_65px_-36px_rgba(57,61,110,.3)] sm:p-8">
@@ -638,13 +523,6 @@ export default function Home() {
               )}
             </section>
           </div>
-        )}
-
-        <footer className="mt-10 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5"><ShieldCheck size={14} />Private by design</span>
-          <span className="hidden size-1 rounded-full bg-slate-300 sm:block" />
-          <span>Practice at your own pace</span>
-        </footer>
       </div>
     </main>
   );

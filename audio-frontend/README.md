@@ -4,11 +4,12 @@ This is a standalone Next.js frontend and audio API. The existing application re
 
 ## Run locally
 
-1. Copy `env.example` to `.env.local` in this directory and fill in the Supabase URL, anon key, and service-role key. `SUPABASE_SERVICE_ROLE_KEY` is used only by server routes and must never be renamed with a `NEXT_PUBLIC_` prefix.
-2. Enable anonymous sign-ins in your Supabase project's Auth settings.
-3. Apply `supabase/migrations/20261219000000_audio_recordings.sql` to your Supabase project. It adds a new private bucket and an audio-only metadata table; it does not alter existing tables.
-4. From the repository root, run `npm run dev`.
+1. Copy `env.example` to `.env.local` in this directory and fill in the Supabase URL and service-role key. `SUPABASE_SERVICE_ROLE_KEY` is used only by server routes and must never be renamed with a `NEXT_PUBLIC_` prefix.
+2. Apply `supabase/migrations/20261219000000_audio_recordings.sql` to your Supabase project. It adds a new private bucket and an audio-only metadata table; it does not alter existing tables.
+3. From the repository root, run `npm run dev`.
 
-The existing application is still available using `npm run dev:legacy`. To restore it as the default `npm run dev` entry point, change the root script back to `next dev` and remove the audio-only script entries; all files under this workspace can remain for later use.
+The existing application remains available using `npm run dev:legacy`, `npm run build:legacy`, and `npm run start:legacy`. To restore it as the default, change the root `dev`, `build`, and `start` scripts back to `next dev`, `next build`, and `next start`.
 
-The app silently creates a Supabase anonymous user and keeps its session in this browser. Recordings are scoped to that anonymous user; clearing this browser's site data or using another device will not restore access to them. Uploads are limited to 50 MB and accept common audio formats. The Supabase service-role key is only read in server-side code.
+The root `npm run build` and `npm run start` commands target this workspace, so Vercel's default build command builds the audio app rather than type-checking it with the legacy app's TypeScript aliases.
+
+This is a shared, unauthenticated demo: recordings can be listed, played, and deleted by any visitor. Do not upload private or sensitive audio. Uploads are limited to 50 MB and accept common audio formats. The Supabase service-role key is only read in server-side code.

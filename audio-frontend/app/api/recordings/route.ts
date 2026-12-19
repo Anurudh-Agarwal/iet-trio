@@ -7,21 +7,16 @@ import {
   RECORDINGS_BUCKET,
 } from "@/lib/recordings";
 import { createAdminSupabaseClient } from "@/lib/supabase";
-import { getSupabaseUserId } from "@/lib/supabase-auth";
 
 export const runtime = "nodejs";
+const DEMO_USER_ID = "demo";
 
-export async function GET(request: Request) {
-  const userId = await getSupabaseUserId(request);
-  if (!userId) {
-    return NextResponse.json({ error: "A valid anonymous session is required." }, { status: 401 });
-  }
-
+export async function GET() {
   const supabase = createAdminSupabaseClient();
   const { data, error } = await supabase
     .from("audio_recordings")
     .select("id, user_id, file_url, file_size, recorded_at, created_at")
-    .eq("user_id", userId)
+    .eq("user_id", DEMO_USER_ID)
     .order("recorded_at", { ascending: false });
 
   if (error) {
@@ -38,11 +33,6 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "Request origin was not accepted." }, { status: 403 });
-  }
-
-  const userId = await getSupabaseUserId(request);
-  if (!userId) {
-    return NextResponse.json({ error: "A valid anonymous session is required." }, { status: 401 });
   }
 
   const contentLength = Number(request.headers.get("content-length"));
@@ -80,7 +70,7 @@ export async function POST(request: Request) {
   }
 
   const id = crypto.randomUUID();
-  const storagePath = `${userId}/${id}.${extensionForMimeType(mimeType)}`;
+  const storagePath = `${DEMO_USER_ID}/${id}.${extensionForMimeType(mimeType)}`;
   const supabase = createAdminSupabaseClient();
   const { error: uploadError } = await supabase.storage
     .from(RECORDINGS_BUCKET)
@@ -102,7 +92,7 @@ export async function POST(request: Request) {
     .from("audio_recordings")
     .insert({
       id,
-      user_id: userId,
+      user_id: DEMO_USER_ID,
       file_url: fileUrl,
       storage_path: storagePath,
       file_size: file.size,

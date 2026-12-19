@@ -1,17 +1,13 @@
 import { NextResponse } from "next/server";
 import { isUuid, RECORDINGS_BUCKET } from "@/lib/recordings";
 import { createAdminSupabaseClient } from "@/lib/supabase";
-import { getSupabaseUserId } from "@/lib/supabase-auth";
+
+const DEMO_USER_ID = "demo";
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const userId = await getSupabaseUserId(_request);
-  if (!userId) {
-    return NextResponse.json({ error: "A valid anonymous session is required." }, { status: 401 });
-  }
-
   const { id } = await params;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "Recording not found." }, { status: 404 });
@@ -22,7 +18,7 @@ export async function GET(
     .from("audio_recordings")
     .select("storage_path")
     .eq("id", id)
-    .eq("user_id", userId)
+    .eq("user_id", DEMO_USER_ID)
     .maybeSingle();
 
   if (lookupError) {

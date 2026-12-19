@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { isSameOriginRequest, isUuid, RECORDINGS_BUCKET } from "@/lib/recordings";
 import { createAdminSupabaseClient } from "@/lib/supabase";
-import { getSupabaseUserId } from "@/lib/supabase-auth";
+
+const DEMO_USER_ID = "demo";
 
 export async function DELETE(
   _request: Request,
@@ -9,11 +10,6 @@ export async function DELETE(
 ) {
   if (!isSameOriginRequest(_request)) {
     return NextResponse.json({ error: "Request origin was not accepted." }, { status: 403 });
-  }
-
-  const userId = await getSupabaseUserId(_request);
-  if (!userId) {
-    return NextResponse.json({ error: "A valid anonymous session is required." }, { status: 401 });
   }
 
   const { id } = await params;
@@ -26,7 +22,7 @@ export async function DELETE(
     .from("audio_recordings")
     .select("storage_path")
     .eq("id", id)
-    .eq("user_id", userId)
+    .eq("user_id", DEMO_USER_ID)
     .maybeSingle();
 
   if (lookupError) {
@@ -49,7 +45,7 @@ export async function DELETE(
     .from("audio_recordings")
     .delete()
     .eq("id", id)
-    .eq("user_id", userId);
+    .eq("user_id", DEMO_USER_ID);
 
   if (deleteError) {
     console.error("Could not delete audio recording metadata:", deleteError.message);
