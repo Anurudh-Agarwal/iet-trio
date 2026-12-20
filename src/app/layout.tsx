@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Speakspace | English speaking practice",
+  title: "Speakspace | AI English conversation",
   description:
-    "Practice speaking English, listen back to your recordings, and keep them in one shared demo library.",
+    "Practice spoken English with your AI conversation partner. Speak naturally and hear your teacher reply out loud.",
 };
 
 export default function RootLayout({

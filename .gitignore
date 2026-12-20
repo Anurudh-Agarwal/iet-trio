@@ -2,6 +2,10 @@ node_modules/
 .next/
 out/
 coverage/
+.venv/
+__pycache__/
+.pytest_cache/
+*.tsbuildinfo
 .env*
 !.env.example
 npm-debug.log*
